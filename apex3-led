@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+import hid
+import argparse
+import sys
+
+# --- HARDWARE CONSTANTS ---
+VENDOR_ID = 0x1038
+PRODUCT_ID = 0x161a
+TARGET_INTERFACE = 3
+PACKET_SIZE = 32
+
+# --- PROTOCOL CONSTANTS ---
+CMD_SET_COLOR = 0x0B
+
+def hex_to_rgb(hex_value):
+    """Converts hex string (e.g., 'FF0000' or '#FF0000') to tuple (r, g, b)."""
+    hex_value = hex_value.lstrip('#')
+    if len(hex_value) != 6:
+        raise ValueError("Hex color must be 6 characters long (e.g., FF0000)")
+    return tuple(int(hex_value[i:i+2], 16) for i in (0, 2, 4))
+
+def get_device_path():
+    interfaces = hid.enumerate(VENDOR_ID, PRODUCT_ID)
+    for intf in interfaces:
+        if intf['interface_number'] == TARGET_INTERFACE:
+            return intf['path']
+    return None
+
+def send_color_packet(dev, r, g, b):
+    # Initialize 32-byte buffer
+    buffer = [0x00] * PACKET_SIZE
+    
+    # Protocol Header (from reverse engineering)
+    buffer[0] = CMD_SET_COLOR
+    buffer[1] = 0x00
+    
+    # Fill Zone Data (10 Zones x 3 Colors)
+    current_index = 2
+    for _ in range(10):
+        if current_index + 2 < PACKET_SIZE:
+            buffer[current_index]   = r
+            buffer[current_index+1] = g
+            buffer[current_index+2] = b
+            current_index += 3
+            
+    # Prepend Report ID 0x00 for HIDAPI compatibility
+    packet = [0x00] + buffer
+    dev.write(packet)
+
+def main():
+    # Parse Command Line Arguments
+    parser = argparse.ArgumentParser(description="SteelSeries Apex 3 RGB Controller")
+    parser.add_argument('color', help="Hex color code (e.g., FF0000)")
+    args = parser.parse_args()
+
+    # 1. Decode Color
+    try:
+        r, g, b = hex_to_rgb(args.color)
+    except ValueError as e:
+        print(f"Input Error: {e}")
+        sys.exit(1)
+
+    # 2. Find Device
+    path = get_device_path()
+    if not path:
+        print("Error: Apex 3 (Interface 3) not found. Is it plugged in?")
+        sys.exit(1)
+
+    # 3. Send Packet ONCE
+    try:
+        h = hid.device()
+        h.open_path(path)
+        send_color_packet(h, r, g, b)
+        h.close()
+        # Silent success is preferred for scripts, but you can uncomment next line for debug:
+        # print(f"Set color to #{args.color}")
+    except Exception as ex:
+        print(f"Hardware Error: {ex}")
+        sys.exit(1)
+
+if __name__ == "__main__":
+    main()
